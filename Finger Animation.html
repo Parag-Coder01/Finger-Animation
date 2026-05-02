@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Strong Neon Aura AR</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+        canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; transform: scaleX(-1); }
+        video { display: none; }
+
+        #ui {
+            position: fixed; inset: 0; z-index: 100; 
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            background: radial-gradient(circle, rgba(10,10,30,0.8) 0%, rgba(0,0,0,1) 100%);
+            transition: opacity 0.5s;
+        }
+
+        .start-btn {
+            padding: 20px 50px; font-size: 1.5rem; font-weight: bold; color: white;
+            background: linear-gradient(45deg, #00f2ff, #0062ff, #ff00de);
+            background-size: 200% 200%;
+            border: none; border-radius: 50px; cursor: pointer;
+            box-shadow: 0 0 30px rgba(0, 242, 255, 0.5);
+            animation: gradientMove 3s infinite linear;
+        }
+
+        @keyframes gradientMove {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        #status { margin-top: 20px; color: #00f2ff; letter-spacing: 2px; text-transform: uppercase; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <h1 style="color: white; letter-spacing: 10px; margin-bottom: 30px;">NEON ENGINE</h1>
+        <button class="start-btn" id="startBtn">ACTIVATE SYSTEM</button>
+        <div id="status">Ready for initialization</div>
+    </div>
+
+    <video id="input_video"></video>
+    <canvas id="output_canvas"></canvas>
+
+<script>
+const videoElement = document.getElementById('input_video');
+const canvasElement = document.getElementById('output_canvas');
+const canvasCtx = canvasElement.getContext('2d');
+const ui = document.getElementById('ui');
+
+let particles = [];
+let lastResults = null;
+
+// Particle Class for strong visual feedback
+class Particle {
+    constructor(x, y, color) {
+        this.x = x; this.y = y;
+        this.color = color;
+        this.size = Math.random() * 4 + 2;
+        this.speedX = (Math.random() - 0.5) * 10;
+        this.speedY = (Math.random() - 0.5) * 10;
+        this.life = 1.0;
+    }
+    update() {
+        this.x += this.speedX;
+        this.y += this.speedY;
+        this.life -= 0.02;
+    }
+    draw(ctx) {
+        ctx.globalAlpha = this.life;
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = this.color;
+        ctx.fillStyle = "#fff";
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+        ctx.fill();
+    }
+}
+
+function onResults(results) {
+    lastResults = results;
+    
+    // Auto-resize canvas
+    if (canvasElement.width !== window.innerWidth) {
+        canvasElement.width = window.innerWidth;
+        canvasElement.height = window.innerHeight;
+    }
+
+    // Prepare Canvas
+    canvasCtx.save();
+    canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+    
+    // 1. Draw blurred background video for "Depth"
+    canvasCtx.filter = 'brightness(0.5) contrast(1.2)';
+    canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+    canvasCtx.filter = 'none';
+
+    if (results.multiHandLandmarks) {
+        results.multiHandLandmarks.forEach((landmarks, handIndex) => {
+            const color = handIndex === 0 ? '#00f2ff' : '#ff00de';
+            
+            // Draw Thick Neon Skeleton
+            drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {
+                color: color, 
+                lineWidth: 8
+            });
+
+            // Fingertip Effects
+            const tips = [4, 8, 12, 16, 20];
+            tips.forEach(idx => {
+                const pt = landmarks[idx];
+                const x = pt.x * canvasElement.width;
+                const y = pt.y * canvasElement.height;
+
+                // Constant Bloom
+                canvasCtx.shadowBlur = 25;
+                canvasCtx.shadowColor = color;
+                canvasCtx.fillStyle = "white";
+                canvasCtx.beginPath();
+                canvasCtx.arc(x, y, 6, 0, Math.PI * 2);
+                canvasCtx.fill();
+
+                // Spawn Particles
+                for(let i=0; i<2; i++) {
+                    particles.push(new Particle(x, y, color));
+                }
+            });
+        });
+
+        // Cross-hand Interaction (Lightning Arc)
+        if (results.multiHandLandmarks.length === 2) {
+            drawLightning(results.multiHandLandmarks[0][8], results.multiHandLandmarks[1][8]);
+        }
+    }
+
+    // Update and draw particles
+    particles = particles.filter(p => p.life > 0);
+    particles.forEach(p => {
+        p.update();
+        p.draw(canvasCtx);
+    });
+
+    canvasCtx.restore();
+}
+
+function drawLightning(p1, p2) {
+    const x1 = p1.x * canvasElement.width;
+    const y1 = p1.y * canvasElement.height;
+    const x2 = p2.x * canvasElement.width;
+    const y2 = p2.y * canvasElement.height;
+
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x1, y1);
+    
+    // Create jagged midpoint
+    const midX = (x1 + x2) / 2 + (Math.random() - 0.5) * 100;
+    const midY = (y1 + y2) / 2 + (Math.random() - 0.5) * 100;
+    
+    canvasCtx.lineTo(midX, midY);
+    canvasCtx.lineTo(x2, y2);
+    
+    canvasCtx.strokeStyle = "white";
+    canvasCtx.lineWidth = 4;
+    canvasCtx.shadowBlur = 20;
+    canvasCtx.shadowColor = "#fff";
+    canvasCtx.stroke();
+}
+
+async function start() {
+    ui.style.opacity = '0';
+    setTimeout(() => ui.style.display = 'none', 500);
+
+    const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+    hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+    hands.onResults(onResults);
+
+    const camera = new Camera(videoElement, {
+        onFrame: async () => { await hands.send({image: videoElement}); },
+        width: 1280, height: 720
+    });
+    camera.start();
+}
+
+document.getElementById('startBtn').addEventListener('click', start);
+</script>
+</body>
+</html>
